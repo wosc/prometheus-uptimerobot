@@ -9,7 +9,7 @@
             "name": "Python Debugger: web.py",
             "type": "debugpy",
             "request": "launch",
-            "program": "src/ws/prometheus_uptimerobot/web.py",
+            "program": "src/web.py",
             "args": ["--config", "config.ini"],
             "console": "integratedTerminal"
         }
