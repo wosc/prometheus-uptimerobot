@@ -32,7 +32,7 @@ class Gauge(core.GaugeMetricFamily):
 
 
 class UptimeRobotCollector:
-    API_URL = "https://api.uptimerobot.com/v2"
+    API_URL = "https://api.uptimerobot.com/v3"
     STATUS_UP = 2
     MONITOR_TYPES = {1: "http", 2: "http keyword", 3: "ping", 4: "port"}
 
@@ -60,6 +60,7 @@ class UptimeRobotCollector:
         try:
             start = time.time()
             metrics = {key: value.clone() for key, value in self.METRICS.items()}
+            #TODO: Everything after this wont work
             monitors = self._get_monitors()
             for monitor in monitors:
                 try:
@@ -101,27 +102,34 @@ class UptimeRobotCollector:
 
     def _get_monitors(self):
         result = []
-        response = self._get_paginated(0)
-        result.extend(response.get("monitors", ()))
-        seen = response["pagination"]["limit"]
-        while response["pagination"]["total"] > seen:
-            response = self._get_paginated(seen)
-            result.extend(response.get("monitors", ()))
-            seen += response["pagination"]["limit"]
+        response = self._get_paginated()
+        result.extend(response.get("data", ()))
+        while "nextLink" in response:
+            response = self._get_paginated(response["nextLink"])
+            result.extend(response.get("data", ()))
         return result
 
-    def _get_paginated(self, offset):
-        return requests.post(
-            self.API_URL + "/getMonitors",
-            data={
-                "api_key": self.api_key,
-                "format": "json",
-                "offset": offset,
-                "response_times": "1",  # enable
-                # BROKEN            'response_times_limit': '1',  # just the latest one
-            },
-        ).json()
+    def _get_paginated(self, nextlink=None):
+        #time.sleep(20)
+        if nextlink:
+            url = nextlink
+        else:
+            url = f"{self.API_URL}/monitors/"
+        
+        headers = {"accept":"application/json", "authorization": "Bearer " + self.api_key}
 
+        try:
+            response = requests.get(    
+                url,
+                headers=headers
+            )
+            if response.status_code != 200:
+                raise Exception(f"Bad Status code: {response.status_code}")
+            return response.json()
+            
+        except Exception as e:
+            print(str(e))
+            return None
 
 @app.route("/metrics")
 def metrics():
