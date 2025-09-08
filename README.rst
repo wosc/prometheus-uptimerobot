@@ -80,6 +80,27 @@ Run the Exporter
 
 
 Docker Deployment
+Ready-to-Use Docker Images
+-------------------------
+
+Pre-built images are available on GitHub Container Registry. You can pull and run the latest build directly:
+
+.. code-block:: bash
+
+  docker pull ghcr.io/miathedev/prometheus-uptimerobot:main
+  docker run --rm -p 9429:9429 \
+    -e UPTIMEROBOT_API_KEY=ur12345-abcdef123456789 \
+    ghcr.io/miathedev/prometheus-uptimerobot:main
+
+You can also use a config file with the pre-built image:
+
+.. code-block:: bash
+
+  docker run --rm -p 9429:9429 \
+    -v /path/to/config.ini:/config.ini \
+    ghcr.io/miathedev/prometheus-uptimerobot:main \
+    python src/web.py --config /config.ini
+    
 =================
 
 Build and Run with Config File
