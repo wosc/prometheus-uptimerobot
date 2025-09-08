@@ -3,6 +3,8 @@ import os
 import argparse
 import requests
 import time
+import traceback
+from datetime import datetime
 from prometheus_client import core, generate_latest
 from flask import Flask, Response
 
@@ -33,11 +35,25 @@ class Gauge(core.GaugeMetricFamily):
 
 class UptimeRobotCollector:
     API_URL = "https://api.uptimerobot.com/v3"
-    STATUS_UP = 2
-    MONITOR_TYPES = {1: "http", 2: "http keyword", 3: "ping", 4: "port"}
+    STATUS_UP = "UP"
 
     def __init__(self, api_key):
+        if not api_key:
+            raise ValueError("API key is required")
+        if not isinstance(api_key, str):
+            raise TypeError("API key must be a string")
         self.api_key = api_key
+
+    @staticmethod
+    def _parse_iso_datetime(iso_string):
+        """Convert ISO datetime string to Unix timestamp"""
+        try:
+            # Parse ISO 8601 format: 2025-11-28T21:31:54.000Z
+            dt = datetime.fromisoformat(iso_string.replace('Z', '+00:00'))
+            return dt.timestamp()
+        except (ValueError, AttributeError) as e:
+            log.error(f"Failed to parse datetime '{iso_string}': {e}")
+            return None
 
     @staticmethod
     def configure(api_key):
@@ -60,35 +76,39 @@ class UptimeRobotCollector:
         try:
             start = time.time()
             metrics = {key: value.clone() for key, value in self.METRICS.items()}
-            #TODO: Everything after this wont work
+            
             monitors = self._get_monitors()
             for monitor in monitors:
                 try:
-                    status = monitor.get("status", 1)
+                    status = monitor.get("status")
                     labels = {
-                        "monitor_name": monitor["friendly_name"],
-                        "monitor_type": self.MONITOR_TYPES[monitor["type"]],
+                        "monitor_name": monitor["friendlyName"],
+                        "monitor_type": monitor["type"],
                         "monitor_url": monitor["url"],
-                        "monitor_paused": "true" if status == 0 else "false",
+                        "monitor_paused": "true" if status == "PAUSED" else "false",
                     }
 
-                    # metrics['paused'] = status == 0
-                    metrics["up"](int(status == self.STATUS_UP), labels)
-                    metrics["status"](status, labels)
-                    if "response_times" in monitor and monitor["response_times"]:
-                        responsetime = monitor.get("response_times", [{}])[0].get(
-                            "value"
-                        )
-                        if responsetime is not None:
-                            metrics["responsetime"](responsetime, labels)
-                    ssl_info = monitor.get("attributes", {}).get(
-                        "ssl_status_expiration_date_int"
-                    )
+                    # Set monitor up/down status
+                    metrics["up"](1 if status == "UP" else 0, labels)
+                    
+                    # Set numeric status (you might need to map string status to numbers)
+                    status_value = 1 if status == "UP" else 0
+                    metrics["status"](status_value, labels)
+                    
+                    # Set response time if available
+                    response_time = monitor.get("responseTime")
+                    if response_time is not None:
+                        metrics["responsetime"](response_time, labels)
+                    
+                    # Handle SSL expiry date
+                    ssl_info = monitor.get("sslExpiryDateTime")
                     if ssl_info:
-                        metrics["ssl_expire"](ssl_info, labels)
+                        ssl_timestamp = self._parse_iso_datetime(ssl_info)
+                        if ssl_timestamp is not None:
+                            metrics["ssl_expire"](ssl_timestamp, labels)
                 except Exception as e:
                     log.error(
-                        f"Error processing monitor {monitor['friendly_name']}: {e}"
+                        f"Error processing monitor {monitor['friendlyName']}: {e}"
                     )
 
             # Adding scrape duration metric
@@ -104,9 +124,12 @@ class UptimeRobotCollector:
         result = []
         response = self._get_paginated()
         result.extend(response.get("data", ()))
-        while "nextLink" in response:
+        level = 0
+        while "nextLink" in response and response.get("nextLink") is not None:
             response = self._get_paginated(response["nextLink"])
             result.extend(response.get("data", ()))
+            level += 1
+            print(f"Level {level} - {len(response.get('data', []))} pages of monitors fetched")
         return result
 
     def _get_paginated(self, nextlink=None):
@@ -124,7 +147,7 @@ class UptimeRobotCollector:
                 headers=headers
             )
             if response.status_code != 200:
-                raise Exception(f"Bad Status code: {response.status_code}")
+                raise requests.HTTPError(f"HTTP {response.status_code}: {response.text}")
             return response.json()
             
         except Exception as e:
@@ -133,10 +156,11 @@ class UptimeRobotCollector:
 
 @app.route("/metrics")
 def metrics():
-    collector = UptimeRobotCollector.configure(
-        api_key=app.config["UPTIMEROBOT_API_KEY"]
-    )
     try:
+        collector = UptimeRobotCollector.configure(
+            api_key=app.config["UPTIMEROBOT_API_KEY"]
+        )
+        
         registry = core.CollectorRegistry(auto_describe=True)
         registry.register(collector)
         data = generate_latest(registry)
@@ -145,8 +169,8 @@ def metrics():
 
     except Exception as e:
         log.error(f"Error collecting metrics: {e}")
-
-
+        trace = traceback.format_exc()
+        return Response(f"# Error collecting metrics\n{trace}", mimetype="text/plain", status=500)
 def main():
     parser = argparse.ArgumentParser(description="Uptime Robot Metrics Exporter")
     parser.add_argument(
