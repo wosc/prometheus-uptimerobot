@@ -79,9 +79,8 @@ Run the Exporter
 * ``--config``: Path to configuration file (optional if using environment variable)
 
 
-Docker Deployment
 Ready-to-Use Docker Images
--------------------------
+--------------------------
 
 Pre-built images are available on GitHub Container Registry. You can pull and run the latest build directly:
 
@@ -100,7 +99,7 @@ You can also use a config file with the pre-built image:
     -v /path/to/config.ini:/config.ini \
     ghcr.io/miathedev/prometheus-uptimerobot:main \
     python src/web.py --config /config.ini
-    
+
 =================
 
 Build and Run with Config File
